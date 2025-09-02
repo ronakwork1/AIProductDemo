@@ -1,0 +1,1041 @@
+import React, { useState, useRef, useEffect } from 'react';
+import { Team, Match } from '../types';
+
+interface AIChatProps {
+  teams: Team[];
+  matches: Match[];
+}
+
+interface UserContext {
+  userType: 'organizer' | 'team_captain' | null;
+  selectedTeam: string | null;
+  courtInfo?: {
+    totalCourts: number;
+    availableCourts: number;
+    courtNames: string[];
+  };
+}
+
+interface Court {
+  id: string;
+  name: string;
+  available: boolean;
+  currentMatch?: string;
+  nextMatch?: string;
+}
+
+interface TournamentSchedule {
+  courts: Court[];
+  pendingMatches: Match[];
+  currentTime: Date;
+}
+
+interface ChatMessage {
+  id: string;
+  content: string;
+  isUser: boolean;
+  timestamp: Date;
+}
+
+interface QuickQuestion {
+  id: string;
+  text: string;
+  category: 'standings' | 'strategy' | 'predictions';
+}
+
+const AIChat: React.FC<AIChatProps> = ({ teams, matches }) => {
+  const [userContext, setUserContext] = useState<UserContext>({
+    userType: null,
+    selectedTeam: null
+  });
+  const [messages, setMessages] = useState<ChatMessage[]>([
+    {
+      id: '1',
+      content: "🏓 **🎯 Welcome to AI Strategy Coach!**\n\nI'm here to help you excel in this pickleball tournament! To give you the most relevant advice, please tell me:\n\n**Are you:**\n• A **🏆 Team Captain** leading your squad?\n• A **🎪 Tournament Organizer** managing the event?\n\n**For Team Captains**, I can help with:\n• Strategic game planning and analysis\n• Tournament standings insights\n• Win/loss scenario predictions\n• Competitive positioning advice\n\n**For Organizers**, I can assist with:\n• 🏓 **Smart Court Scheduling** - Automated player assignments\n• 📊 **Live Court Dashboard** - Real-time availability tracking\n• 🎯 **Next Match Recommendations** - Which players to call next\n• ⚡ **Court Updates** - Instant scheduling when courts free up\n• 👥 **Tournament Flow** - Optimized match sequencing",
+      isUser: false,
+      timestamp: new Date()
+    },
+    {
+      id: '2',
+      content: "**🚀 Simple Court Setup:**\n• **First:** Say \"I'm the tournament organizer\"\n• **Then:** Just tell me your courts - e.g., \"4 courts, 3 available\" or \"6 courts all ready\"\n\n**🎯 What happens next:**\n• 📋 **I automatically assign** the next players to available courts\n• 🏆 **Prioritize matches** by team rankings for optimal tournament flow\n• ⏰ **Track everything** in real-time\n• 📢 **Tell you exactly** who to call to which court\n\n**🔄 Live Updates:**\n• Say \"Court 1 freed up\" when a match finishes\n• I'll immediately tell you which players to call next!\n\n**🎮 Ready to begin?** Just tell me your court setup!",
+      isUser: false,
+      timestamp: new Date()
+    }
+  ]);
+  const [inputMessage, setInputMessage] = useState('');
+  const [isTyping, setIsTyping] = useState(false);
+  const messagesEndRef = useRef<HTMLDivElement>(null);
+
+  const getQuickQuestions = (): QuickQuestion[] => {
+    if (userContext.userType === 'organizer') {
+      if (!userContext.courtInfo) {
+        return [
+          { id: 'court-setup', text: '🏓 Set up courts (e.g., "4 courts, 3 available")', category: 'standings' },
+          { id: 'quick-court-setup', text: '⚡ Quick setup: "6 courts all ready"', category: 'strategy' },
+          { id: 'tournament-flow', text: 'How is the tournament pacing?', category: 'strategy' },
+          { id: 'standings', text: 'Tournament standings overview?', category: 'standings' },
+          { id: 'schedule-next', text: 'Schedule the next round?', category: 'strategy' },
+          { id: 'remaining-matches', text: 'How many matches are left?', category: 'standings' }
+        ];
+      } else {
+        return [
+          { id: 'court-status', text: 'Current court status dashboard', category: 'standings' },
+          { id: 'next-priority', text: '🎯 Which players to call next?', category: 'strategy' },
+          { id: 'court-update', text: 'Update court availability', category: 'strategy' },
+          { id: 'live-scheduling', text: 'Live tournament scheduling', category: 'strategy' },
+          { id: 'tournament-flow', text: 'How is the tournament pacing?', category: 'strategy' },
+          { id: 'standings', text: 'Tournament standings overview?', category: 'standings' }
+        ];
+      }
+    } else {
+      return [
+        { id: 'standings', text: 'What are the current standings?', category: 'standings' },
+        { id: 'wins-needed', text: 'How many wins do we need for first place?', category: 'strategy' },
+        { id: 'next-match', text: 'What if we lose our next match?', category: 'predictions' },
+        { id: 'win-next', text: 'What if we win our next match?', category: 'predictions' },
+        { id: 'best-strategy', text: 'Best strategy for remaining games?', category: 'strategy' },
+        { id: 'rivals', text: 'Who are our biggest rivals?', category: 'standings' }
+      ];
+    }
+  };
+
+  // We'll get quick questions dynamically based on context
+
+  const scrollToBottom = () => {
+    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+  };
+
+  useEffect(() => {
+    scrollToBottom();
+  }, [messages]);
+
+  // Calculate team standings
+  const calculateTeamStandings = () => {
+    const teamStats = new Map<string, { wins: number; losses: number; points: number; totalMatches: number }>();
+
+    // Initialize all teams using captain names
+    teams.forEach(team => {
+      teamStats.set(team.captainName, {
+        wins: 0,
+        losses: 0,
+        points: 0,
+        totalMatches: 0
+      });
+    });
+
+    // Calculate stats from matches
+    matches.forEach(match => {
+      if (match.result) {
+        const team1Stats = teamStats.get(match.team1Captain);
+        const team2Stats = teamStats.get(match.team2Captain);
+
+        if (team1Stats && team2Stats) {
+          team1Stats.totalMatches++;
+          team2Stats.totalMatches++;
+
+          if (match.result.winner === 'team1') {
+            team1Stats.wins++;
+            team1Stats.points += 2;
+            team2Stats.losses++;
+          } else {
+            team2Stats.wins++;
+            team2Stats.points += 2;
+            team1Stats.losses++;
+          }
+        }
+      }
+    });
+
+    return Array.from(teamStats.entries())
+      .map(([captain, stats]) => ({
+        captain,
+        ...stats,
+        winRate: stats.totalMatches > 0 ? (stats.wins / stats.totalMatches * 100).toFixed(1) : '0.0'
+      }))
+      .sort((a, b) => b.points - a.points);
+  };
+
+  // Generate mock court setup
+  const generateCourtSetup = (): Court[] => {
+    const courts: Court[] = [];
+    const courtNames = ['Court A', 'Court B', 'Court C', 'Court D'];
+
+    courtNames.forEach((name, index) => {
+      courts.push({
+        id: `court-${index + 1}`,
+        name,
+        available: Math.random() > 0.3, // Randomly make some courts busy
+      });
+    });
+
+    return courts;
+  };
+
+  // Get tournament scheduling recommendations
+  const getTournamentSchedule = (): TournamentSchedule => {
+    // Use actual court info if available, otherwise generate mock data
+    let courts: Court[];
+    if (userContext.courtInfo) {
+      courts = userContext.courtInfo.courtNames.map((name, index) => ({
+        id: `court-${index + 1}`,
+        name,
+        available: index < userContext.courtInfo!.availableCourts,
+        currentMatch: undefined,
+        nextMatch: undefined
+      }));
+    } else {
+      courts = generateCourtSetup();
+    }
+
+    const pendingMatches = matches.filter(match => !match.result);
+    const currentTime = new Date();
+
+    // Assign matches to available courts based on skill level and tournament strategy
+    const sortedPendingMatches = [...pendingMatches].sort((a, b) => {
+      // Prioritize matches involving top teams for better tournament flow
+      const standings = calculateTeamStandings();
+      const aRank1 = standings.findIndex(team => team.captain === a.team1Captain) + 1;
+      const aRank2 = standings.findIndex(team => team.captain === a.team2Captain) + 1;
+      const bRank1 = standings.findIndex(team => team.captain === b.team1Captain) + 1;
+      const bRank2 = standings.findIndex(team => team.captain === b.team2Captain) + 1;
+
+      const aAvgRank = (aRank1 + aRank2) / 2;
+      const bAvgRank = (bRank1 + bRank2) / 2;
+
+      return aAvgRank - bAvgRank; // Higher ranked matches first
+    });
+
+    // Assign current matches to occupied courts
+    const occupiedCourts = courts.filter(court => !court.available);
+    occupiedCourts.forEach((court, index) => {
+      if (sortedPendingMatches[index]) {
+        court.currentMatch = `${sortedPendingMatches[index].team1Captain} vs ${sortedPendingMatches[index].team2Captain}`;
+      }
+    });
+
+    // Assign next matches to all courts
+    courts.forEach((court, index) => {
+      const nextMatchIndex = occupiedCourts.length + index;
+      if (sortedPendingMatches[nextMatchIndex]) {
+        court.nextMatch = `${sortedPendingMatches[nextMatchIndex].team1Captain} vs ${sortedPendingMatches[nextMatchIndex].team2Captain}`;
+      }
+    });
+
+    return {
+      courts,
+      pendingMatches: sortedPendingMatches,
+      currentTime
+    };
+  };
+
+  // Detect user context from their message
+  const detectUserContext = (message: string): UserContext => {
+    const lowerMessage = message.toLowerCase();
+
+    // Check if user identifies as organizer
+    if (lowerMessage.includes('organizer') || lowerMessage.includes('organising') || lowerMessage.includes('manage') ||
+        lowerMessage.includes('tournament') || lowerMessage.includes('schedule') || lowerMessage.includes('court')) {
+      let context: UserContext = { userType: 'organizer', selectedTeam: null };
+
+      // Try to extract court information from the message - enhanced patterns for better recognition
+      const courtPatterns = [
+        // "4 courts, 3 available" or "4 courts and 3 available"
+        /(\d+)\s*courts?\s*(?:,|\s+and\s+)\s*(\d+)\s*(?:courts?\s*)?(?:available|free|ready|open)/i,
+        // "4 courts all available" or "4 courts all ready"
+        /(\d+)\s*courts?\s*(?:all\s*)?(?:available|free|ready|open)/i,
+        // "we have 4 courts and 2 are available"
+        /(?:we\s+have\s+)?(\d+)\s*courts?\s*(?:and\s*)?(\d+)?\s*(?:are\s*)?(?:courts?\s*)?(?:available|free|ready|open)?/i,
+        // Simple "4 courts" (assumes all available)
+        /^(\d+)\s*courts?$/i,
+        // "6 courts, all available"
+        /(\d+)\s*courts?\s*,\s*all\s*(?:available|free|ready|open)/i,
+        // "4 courts total, 3 available"
+        /(\d+)\s*courts?\s*(?:total)?(?:,|\s+and\s+)\s*(\d+)\s*(?:courts?\s*)?(?:available|free|ready|open)/i,
+        // "I have 4 courts, 2 are free"
+        /(?:i\s+have\s+)?(\d+)\s*courts?\s*(?:,|\s+and\s+)\s*(\d+)\s*(?:are\s*)?(?:free|available|ready|open)/i
+      ];
+
+      for (const pattern of courtPatterns) {
+        const match = lowerMessage.match(pattern);
+        if (match) {
+          const totalCourts = parseInt(match[1]);
+          let availableCourts = match[2] ? parseInt(match[2]) : totalCourts;
+
+          // Handle "all available" cases
+          if (lowerMessage.includes('all') && (lowerMessage.includes('available') || lowerMessage.includes('ready') || lowerMessage.includes('free'))) {
+            availableCourts = totalCourts;
+          }
+
+          // Generate court names
+          const courtNames = [];
+          for (let i = 1; i <= totalCourts; i++) {
+            courtNames.push(`Court ${i}`);
+          }
+
+                  context.courtInfo = {
+          totalCourts,
+          availableCourts,
+          courtNames
+        };
+        break; // Stop at first match
+      }
+    }
+
+    // If we found court info, provide immediate setup confirmation and player assignments
+    if (context.courtInfo) {
+      // This will be handled in the main response generation
+      // We'll show immediate player assignments based on available courts
+    }
+
+    return context;
+    }
+
+    // Check if user mentions a team or captain name
+    const captainNames = teams.map(team => team.captainName.toLowerCase());
+
+    for (const captainName of captainNames) {
+      if (lowerMessage.includes(captainName)) {
+        const team = teams.find(t => t.captainName.toLowerCase() === captainName);
+        return {
+          userType: 'team_captain',
+          selectedTeam: team?.captainName || null
+        };
+      }
+    }
+
+
+
+  // Generate AI responses based on tournament data
+  const generateAIResponse = (userMessage: string): string => {
+    const standings = calculateTeamStandings();
+    const totalMatches = matches.length;
+    const completedMatches = matches.filter(m => m.result).length;
+    const remainingMatches = totalMatches - completedMatches;
+
+    const lowerMessage = userMessage.toLowerCase();
+
+    // Detect user context from their message
+    const detectedContext = detectUserContext(userMessage);
+    if (detectedContext.userType || detectedContext.selectedTeam) {
+      setUserContext(detectedContext);
+    }
+
+    // Handle court availability updates for organizers
+    if (userContext.userType === 'organizer' && userContext.courtInfo) {
+      const lowerMessage = userMessage.toLowerCase();
+
+      // Check for court availability updates
+      const courtUpdatePatterns = [
+        /(?:court\s*)?(\d+)\s*(?:is\s*)?(?:freed?\s*up|ready|available|free|done|finished)/i,
+        /(?:court\s*)?(\d+)\s*(?:just\s*)?(?:became\s*)?(?:available|free|ready)/i,
+        /(\w+)\s*(?:court\s*)?(?:is\s*)?(?:freed?\s*up|ready|available|free)/i
+      ];
+
+      for (const pattern of courtUpdatePatterns) {
+        const match = lowerMessage.match(pattern);
+        if (match) {
+          const courtIdentifier = match[1];
+          let courtIndex = -1;
+
+          // Try to find the court by number or name
+          if (!isNaN(parseInt(courtIdentifier))) {
+            courtIndex = parseInt(courtIdentifier) - 1;
+          } else {
+            courtIndex = userContext.courtInfo.courtNames.findIndex(name =>
+              name.toLowerCase().includes(courtIdentifier.toLowerCase())
+            );
+          }
+
+          if (courtIndex >= 0 && courtIndex < userContext.courtInfo.totalCourts) {
+            // Update court availability
+            const updatedCourtInfo = {
+              ...userContext.courtInfo,
+              availableCourts: Math.min(userContext.courtInfo.availableCourts + 1, userContext.courtInfo.totalCourts)
+            };
+
+            setUserContext(prev => ({
+              ...prev,
+              courtInfo: updatedCourtInfo
+            }));
+
+            // Provide immediate scheduling recommendation
+            const schedule = getTournamentSchedule();
+            const availableCourts = schedule.courts.filter(c => c.available);
+            const nextMatches = schedule.pendingMatches.slice(0, availableCourts.length);
+
+            let updateResponse = `🎉 **Court Update Received!**\n\n`;
+            updateResponse += `✅ **${userContext.courtInfo.courtNames[courtIndex]}** is now available!\n\n`;
+
+            if (nextMatches.length > 0 && availableCourts.length > 0) {
+              updateResponse += `**🚀 Immediate Action Required:**\n`;
+              updateResponse += `• 🎯 **CALL NOW:** "${nextMatches[0].team1Captain} vs ${nextMatches[0].team2Captain}" to ${availableCourts[0].name}\n`;
+
+              if (nextMatches[1] && availableCourts[1]) {
+                updateResponse += `• 📋 **Prepare:** "${nextMatches[1].team1Captain} vs ${nextMatches[1].team2Captain}" for ${availableCourts[1].name}\n`;
+              }
+
+              updateResponse += `\n**⏰ Timing:**\n`;
+              updateResponse += `• Start the match within 2-3 minutes\n`;
+              updateResponse += `• Brief warmup period (2-3 minutes)\n`;
+              updateResponse += `• Announce match loudly for all to hear\n`;
+
+              return updateResponse;
+            } else {
+              updateResponse += `**📋 Status:** All priority matches are currently scheduled.\n`;
+              updateResponse += `**💡 Ready** for any additional matches or substitutions!\n`;
+              return updateResponse;
+            }
+          }
+        }
+      }
+    }
+
+    // Personalized greeting based on user context
+    let personalContext = "";
+    if (userContext.userType === 'organizer') {
+      personalContext = "🏆 **Tournament Organizer View:**\n";
+    } else if (userContext.userType === 'team_captain' && userContext.selectedTeam) {
+      const userTeamStanding = standings.find(team => team.captain === userContext.selectedTeam);
+      if (userTeamStanding) {
+        const rank = standings.findIndex(team => team.captain === userContext.selectedTeam) + 1;
+        personalContext = `🎯 **Team ${userContext.selectedTeam} (Rank #${rank}):**\n`;
+      }
+    }
+
+    // Determine which team to focus on for analysis
+    let focusTeam = standings[0]; // Default to leader
+    if (userContext.selectedTeam) {
+      focusTeam = standings.find(team => team.captain === userContext.selectedTeam) || standings[0];
+    }
+
+    // Organizer-specific responses
+    if (userContext.userType === 'organizer') {
+      // Handle court setup questions
+      if ((lowerMessage.includes('set up') || lowerMessage.includes('setup') || lowerMessage.includes('how do i') ||
+          lowerMessage.includes('court')) && !userContext.courtInfo) {
+        return `🏆 **🎯 Simple Court Setup**\n\n**📝 Just tell me your courts in one message:**\n\n**Examples:**\n• "**4 courts, 3 available**" → I'll assign the next 3 matches automatically\n• "**6 courts all ready**" → I'll assign the next 6 matches automatically\n• "**3 courts, 2 available**" → I'll assign the next 2 matches automatically\n\n**🎯 What I do automatically:**\n• 📋 **Assign players** to available courts based on rankings\n• 🏆 **Prioritize matches** for optimal tournament flow\n• 📢 **Tell you exactly** who to call to which court\n• ⏰ **Track everything** in real-time\n\n**🚀 Ready?** Just say something like "4 courts, 3 available"!`;
+      }
+
+      // Handle quick court setup
+      if (lowerMessage.includes('quick court setup') || lowerMessage.includes('quick setup')) {
+        return `🏆 **⚡ Quick Court Setup**\n\nJust tell me your courts in any of these formats:\n\n**🔥 Instant Examples:**\n• "4 courts, 2 available"\n• "6 courts all ready"\n• "3 courts total, 1 available"\n• "5 courts and 4 are free"\n\n**💡 What happens next:**\n✅ **Instant activation** - Court tracking begins immediately\n🎯 **Smart recommendations** - I prioritize matches by team rankings\n📊 **Live dashboard** - See court status at a glance\n🚀 **Auto-scheduling** - Get next match suggestions automatically\n\n**🎮 Try it now!** Just type your court setup above!`;
+      }
+
+      // First, check if we have court information
+      if (!userContext.courtInfo) {
+        return `🏆 **🎯 Tournament Setup Required**\n\nTo provide you with optimal scheduling recommendations, I need to know about your courts:\n\n**Please tell me:**\n• How many courts do you have total?\n• How many are currently available?\n\n**Examples:**\n• "I have 4 courts and 3 are available"\n• "We have 6 courts, all available"\n• "4 courts total, 2 available right now"\n\nOnce I have this information, I can create the perfect tournament schedule! 🏓`;
+      }
+
+      // If this is the first time we have court info, provide immediate setup confirmation and player assignments
+      if (userContext.courtInfo && lowerMessage.match(/\d+\s*courts?/i)) {
+        const schedule = getTournamentSchedule();
+        const availableCourts = schedule.courts.filter(c => c.available);
+        const nextMatches = schedule.pendingMatches.slice(0, availableCourts.length);
+
+        let response = `🎉 **✅ Court Setup Complete!**\n\n`;
+        response += `**🏓 Your Tournament Setup:**\n`;
+        response += `• **Total Courts:** ${userContext.courtInfo.totalCourts}\n`;
+        response += `• **Available Now:** ${userContext.courtInfo.availableCourts}\n`;
+        response += `• **Status:** Ready for tournament scheduling! 🚀\n\n`;
+
+        if (nextMatches.length > 0) {
+          response += `**🎯 Immediate Player Assignments:**\n`;
+          response += `Based on team rankings, here's who to call to each available court:\n\n`;
+
+          nextMatches.forEach((match, index) => {
+            if (availableCourts[index]) {
+              response += `**${availableCourts[index].name}:**\n`;
+              response += `• 🏆 **Call:** "${match.team1Captain} vs ${match.team2Captain}"\n`;
+              response += `• 📊 **Match Type:** ${match.type === 'mens_doubles' ? "Men's Doubles" : "Mixed Doubles"}\n`;
+              response += `• ⏰ **Start Time:** Now (within 2-3 minutes)\n\n`;
+            }
+          });
+
+          response += `**💡 Next Steps:**\n`;
+          response += `• 📢 **Announce** each match loudly\n`;
+          response += `• ⏰ **Allow** 2-3 minutes for warmup\n`;
+          response += `• 🔄 **Update me** when courts free up: "Court 1 freed up"\n\n`;
+          response += `**🚀 Your tournament is now live!** I'll help you manage everything in real-time.`;
+        } else {
+          response += `**📋 Status:** All matches are currently scheduled.\n`;
+          response += `**💡 Ready** for any additional matches or substitutions!\n\n`;
+          response += `**🔄 Live Updates:**\n`;
+          response += `• Say "Court 1 freed up" when matches finish\n`;
+          response += `• I'll automatically assign the next players!`;
+        }
+
+        return response;
+      }
+
+      // Court management queries
+      if (lowerMessage.includes('court') || lowerMessage.includes('schedule') || lowerMessage.includes('next') ||
+          lowerMessage.includes('call') || lowerMessage.includes('play') || lowerMessage.includes('freed') ||
+          lowerMessage.includes('available') || lowerMessage.includes('ready')) {
+        const schedule = getTournamentSchedule();
+
+        let response = `🏆 **🎯 Tournament Organizer Dashboard**\n\n`;
+
+        response += `**🏓 Court Status (${userContext.courtInfo?.availableCourts}/${userContext.courtInfo?.totalCourts} Available):**\n`;
+        schedule.courts.forEach(court => {
+          const status = court.available ? "🟢 **Available**" : "🔴 **In Use**";
+          const statusEmoji = court.available ? "✅" : "⏳";
+          response += `${statusEmoji} **${court.name}:** ${status}\n`;
+          if (court.currentMatch) {
+            response += `  ├─ **Playing:** ${court.currentMatch}\n`;
+            response += `  └─ **Estimated:** 20-25 min remaining\n`;
+          } else if (court.nextMatch) {
+            response += `  └─ **Next Up:** ${court.nextMatch}\n`;
+          } else {
+            response += `  └─ **Ready** for next match!\n`;
+          }
+        });
+
+        // Add quick action section
+        if (schedule.courts.filter(c => c.available).length > 0) {
+          response += `\n**🚀 Quick Actions:**\n`;
+          const availableCourts = schedule.courts.filter(c => c.available);
+          const nextMatches = schedule.pendingMatches.slice(0, availableCourts.length);
+
+          if (nextMatches.length > 0) {
+            nextMatches.forEach((match, index) => {
+              if (availableCourts[index]) {
+                response += `• **${availableCourts[index].name}:** Call "${match.team1Captain} vs ${match.team2Captain}"\n`;
+              }
+            });
+            response += `\n💡 **Pro Tip:** Say "Court 1 freed up" when matches finish!\n`;
+          }
+        }
+
+        response += `\n**📋 Next Matches to Schedule:**\n`;
+        const nextMatches = schedule.pendingMatches.slice(0, 4);
+        nextMatches.forEach((match, index) => {
+          response += `${index + 1}. **${match.team1Captain}** vs **${match.team2Captain}**\n`;
+        });
+
+        response += `\n**💡 Tournament Management Tips:**\n`;
+        response += `• 🎯 **Assign by Skill Level** - Keep competitive balance\n`;
+        response += `• ⚡ **Quick Transitions** - 10-15 min between matches\n`;
+        response += `• 🎪 **Court Rotation** - Switch teams between courts\n`;
+        response += `• 🕒 **Break Planning** - Schedule 5-10 min breaks\n`;
+        response += `• 👥 **Spectator Flow** - Keep pathways clear\n\n`;
+
+        response += `**🚀 Recommended Next Actions:**\n`;
+        const availableCourts = schedule.courts.filter(c => c.available);
+        const busyCourts = schedule.courts.filter(c => !c.available);
+
+        if (availableCourts.length > 0 && nextMatches.length > 0) {
+          // Prioritize matches with higher-ranked teams
+          const priorityMatches = nextMatches.slice(0, availableCourts.length);
+          priorityMatches.forEach((match, index) => {
+            if (availableCourts[index]) {
+              response += `• 🎯 **HIGH PRIORITY:** Call "${match.team1Captain} vs ${match.team2Captain}" to ${availableCourts[index].name}\n`;
+            }
+          });
+        }
+
+        if (busyCourts.length > 0) {
+          response += `\n**⏰ Court Monitoring:**\n`;
+          busyCourts.forEach(court => {
+            response += `• **${court.name}:** Watch for completion (20-25 min)\n`;
+          });
+          response += `• 💡 **Pro Tip:** Tell me when a court becomes available!\n`;
+        }
+
+        // Add court update instructions
+        response += `\n**📢 Court Updates:**\n`;
+        response += `• Say "**Court 1 freed up**" when matches complete\n`;
+        response += `• Say "**Court 2 is ready**" when available\n`;
+        response += `• Say "**Court 3 available**" or "**Court 3 free**"\n`;
+        response += `• I'll automatically update the schedule!\n`;
+
+        return response;
+      }
+
+      // Court update instructions
+      if (lowerMessage.includes('update') && lowerMessage.includes('court')) {
+        return `🏆 **📱 Court Update Instructions**\n\n**🔄 How to Update Court Availability:**\n\n**When a match finishes, simply tell me:**\n• "**Court 1 freed up**"\n• "**Court 2 is ready**"\n• "**Court 3 available**"\n• "**Court 4 done**"\n• "**Court 1 finished**"\n\n**💡 What happens next:**\n• ✅ Court status updates immediately\n• 🎯 I recommend the next priority match\n• 📣 I suggest which court to assign it to\n• ⏰ I provide timing guidance\n• 🔄 Schedule continues automatically\n\n**🎮 Example Conversation:**\n**You:** "Court 2 freed up"\n**AI:** "✅ Court 2 is now available! 🎯 CALL NOW: 'Sarah vs Mike' to Court 2"\n\n**🚀 This keeps your tournament flowing smoothly!**`;
+      }
+
+      // Next priority matches
+      if (lowerMessage.includes('priority') || lowerMessage.includes('next match') || lowerMessage.includes('which players')) {
+        const schedule = getTournamentSchedule();
+        const availableCourts = schedule.courts.filter(c => c.available);
+        const nextMatches = schedule.pendingMatches.slice(0, Math.max(availableCourts.length, 3));
+
+        let response = `🏆 **🎯 Which Players to Call Next?**\n\n`;
+
+        if (nextMatches.length === 0) {
+          response += `🎉 **All matches completed!**\n\n`;
+          response += `**🏅 Tournament Status:** 100% Complete\n`;
+          response += `**🏆 Ready for:** Awards ceremony and wrap-up\n`;
+          return response;
+        }
+
+        // Show available courts first
+        if (availableCourts.length > 0) {
+          response += `**🟢 Available Courts: ${availableCourts.map(c => c.name).join(', ')}**\n\n`;
+          response += `**🚀 CALL THESE MATCHES NOW:**\n\n`;
+
+          nextMatches.slice(0, availableCourts.length).forEach((match, index) => {
+            if (availableCourts[index]) {
+              const team1Rank = standings.findIndex(team => team.captain === match.team1Captain) + 1;
+              const team2Rank = standings.findIndex(team => team.captain === match.team2Captain) + 1;
+              const avgRank = Math.round((team1Rank + team2Rank) / 2);
+
+              response += `**${availableCourts[index].name}:**\n`;
+              response += `  🎯 **"${match.team1Captain}"** vs **"${match.team2Captain}"**\n`;
+              response += `  📊 **Avg Rank:** #${avgRank} | **Priority:** 🔥 HIGH\n`;
+              response += `  👥 **Players:** ${match.team1Players.map(p => p.name).join(', ')} vs ${match.team2Players.map(p => p.name).join(', ')}\n\n`;
+            }
+          });
+
+          response += `**⏰ Timing Instructions:**\n`;
+          response += `• 🔔 **Announce loudly** for all teams to hear\n`;
+          response += `• 🕒 **2-3 minutes** for warmup and positioning\n`;
+          response += `• 🎾 **Start immediately** after warmup\n\n`;
+        } else {
+          response += `**🔴 All Courts Busy - Next Available Matches:**\n\n`;
+        }
+
+        // Show additional upcoming matches
+        if (nextMatches.length > availableCourts.length) {
+          response += `**📋 On Deck (Ready when courts free up):**\n`;
+          nextMatches.slice(availableCourts.length, availableCourts.length + 3).forEach((match, index) => {
+            const team1Rank = standings.findIndex(team => team.captain === match.team1Captain) + 1;
+            const team2Rank = standings.findIndex(team => team.captain === match.team2Captain) + 1;
+            const avgRank = Math.round((team1Rank + team2Rank) / 2);
+
+            response += `${availableCourts.length + index + 1}. **${match.team1Captain}** vs **${match.team2Captain}** (Avg Rank #${avgRank})\n`;
+          });
+          response += `\n`;
+        }
+
+        response += `**💡 Smart Scheduling Logic:**\n`;
+        response += `• 🎯 **Higher-ranked teams** get priority first\n`;
+        response += `• ⚖️ **Competitive balance** maintained throughout\n`;
+        response += `• 🏆 **Tournament flow** optimized for excitement\n`;
+        response += `• 👥 **Fair distribution** across all courts\n\n`;
+
+        response += `**🔄 Updates:** Tell me "Court 1 freed up" when matches finish!`;
+
+        return response;
+      }
+
+
+
+      // Tournament flow and timing
+      if (lowerMessage.includes('time') || lowerMessage.includes('flow') || lowerMessage.includes('timing') ||
+          lowerMessage.includes('pace') || lowerMessage.includes('duration')) {
+        let response = `🏆 **⏱️ Tournament Flow Management**\n\n`;
+
+        response += `**📊 Tournament Progress:**\n`;
+        response += `• 🎮 **Total Matches:** ${totalMatches}\n`;
+        response += `• ✅ **Completed:** ${completedMatches}\n`;
+        response += `• ⏳ **Remaining:** ${remainingMatches}\n`;
+        response += `• 📈 **Completion:** ${totalMatches > 0 ? ((completedMatches / totalMatches) * 100).toFixed(1) : 0}%\n\n`;
+
+        response += `**⏰ Recommended Schedule:**\n`;
+        response += `• 🏓 **Match Duration:** 20-25 minutes\n`;
+        response += `• 🔄 **Transition Time:** 10-15 minutes\n`;
+        response += `• 🕒 **Break Frequency:** Every 2 hours\n`;
+        response += `• 🍽️ **Lunch Break:** 45-60 minutes\n\n`;
+
+        response += `**🎯 Tournament Pacing Strategy:**\n`;
+        if (remainingMatches > 8) {
+          response += `• 🚀 **Early Phase** - Keep energy high, quick matches\n`;
+          response += `• 👥 **Social Focus** - Encourage team interactions\n`;
+          response += `• 📊 **Monitor Flow** - Watch for bottlenecks\n`;
+        } else if (remainingMatches > 4) {
+          response += `• 🎯 **Mid Phase** - Strategic matchups intensify\n`;
+          response += `• 🏆 **Bracket Focus** - Important positioning matches\n`;
+          response += `• 💪 **Mental Prep** - Remind teams of stakes\n`;
+        } else {
+          response += `• 🏆 **Final Phase** - Championship intensity\n`;
+          response += `• 🎖️ **Ceremony Prep** - Plan award presentations\n`;
+          response += `• 📸 **Photo Ops** - Capture memorable moments\n`;
+        }
+
+        response += `\n**⚡ Emergency Protocols:**\n`;
+        response += `• 🏥 **Injuries** - Have medical kit ready\n`;
+        response += `• 🌧️ **Weather** - Indoor backup plan\n`;
+        response += `• ⚙️ **Equipment** - Extra paddles/balls available\n`;
+        response += `• 👨‍⚕️ **First Aid** - Trained personnel on site\n`;
+
+        return response;
+      }
+
+      // Player management and substitutions
+      if (lowerMessage.includes('player') || lowerMessage.includes('substitute') || lowerMessage.includes('replace') ||
+          lowerMessage.includes('absent') || lowerMessage.includes('missing')) {
+        let response = `🏆 **👥 Player Management Center**\n\n`;
+
+        response += `**📋 Player Status Overview:**\n`;
+        teams.forEach(team => {
+          const playerCount = team.players.length;
+          response += `• **${team.captainName}'s Team:** ${playerCount} players registered\n`;
+        });
+
+        response += `\n**🚨 Substitution Protocols:**\n`;
+        response += `• 🎯 **Same Skill Level** - Match replacement ability\n`;
+        response += `• ⚖️ **Fair Competition** - Maintain competitive balance\n`;
+        response += `• 📝 **Documentation** - Record all substitutions\n`;
+        response += `• 🔄 **Rotation Rules** - Follow tournament guidelines\n\n`;
+
+        response += `**💡 Substitution Strategies:**\n`;
+        response += `• 🏓 **Position-Based** - Replace by court position\n`;
+        response += `• 👥 **Team Balance** - Consider team chemistry\n`;
+        response += `• 📊 **Tournament Impact** - Minimize competitive disruption\n`;
+        response += `• 🤝 **Communication** - Explain changes to teams\n\n`;
+
+        response += `**📱 Emergency Contact Protocol:**\n`;
+        response += `• 📞 **Team Captains** - Primary contact for substitutions\n`;
+        response += `• ⏰ **Response Time** - 15-minute substitution window\n`;
+        response += `• 📝 **Documentation** - Log all player changes\n`;
+        response += `• 🎯 **Fair Play** - Ensure all teams have equal opportunities\n`;
+
+        return response;
+      }
+    }
+
+    // Regular standings response for all users
+    if (lowerMessage.includes('standings') || lowerMessage.includes('rankings')) {
+      let response = `${personalContext}📊 **🏆 Current Tournament Standings:**\n\n`;
+      standings.forEach((team, index) => {
+        const medal = index === 0 ? "🥇" : index === 1 ? "🥈" : index === 2 ? "🥉" : "📍";
+        const isUserTeam = userContext.selectedTeam === team.captain;
+        const highlight = isUserTeam ? "**🎯 YOUR TEAM:** " : "";
+
+        response += `${medal} ${highlight}**${team.captain}**\n`;
+        response += `   💰 **Points:** ${team.points}\n`;
+        response += `   ✅ **Record:** ${team.wins}W - ${team.losses}L\n`;
+        response += `   📈 **Win Rate:** ${team.winRate}%\n\n`;
+      });
+
+      // Add organizer-specific insights
+      if (userContext.userType === 'organizer') {
+        response += `\n**🎯 Tournament Organizer Insights:**\n`;
+        response += `• 🏆 **Points Leader:** ${standings[0]?.captain} (${standings[0]?.points} pts)\n`;
+        response += `• 🎮 **Total Matches:** ${totalMatches} | Completed: ${completedMatches}\n`;
+        response += `• 📊 **Closest Race:** ${standings[1] ? `${standings[0].points - standings[1].points} points` : 'N/A'}\n`;
+      }
+
+      return response;
+    }
+
+    if (lowerMessage.includes('wins needed') || lowerMessage.includes('first place')) {
+      const firstPlace = standings[0];
+      const currentTeam = focusTeam;
+      const pointsNeeded = Math.max(0, firstPlace.points - currentTeam.points);
+
+      let response = `${personalContext}🎯 **🏆 Path to First Place Analysis:**\n\n`;
+      response += `🥇 **Current Leader:** ${firstPlace.captain} (${firstPlace.points} points)\n`;
+      if (userContext.selectedTeam && userContext.selectedTeam !== firstPlace.captain) {
+        response += `🎯 **Your Position:** ${currentTeam.captain} (${currentTeam.points} points)\n\n`;
+      } else {
+        response += `\n`;
+      }
+
+      if (pointsNeeded === 0) {
+        response += `🏆 **🎉 You're in FIRST PLACE!**\n`;
+        response += `💪 **Strategy:** Focus on maintaining your lead in the remaining ${remainingMatches} matches.\n`;
+        response += `🎯 **Key Focus:** Consistency and mental preparation\n`;
+      } else {
+        const winsNeeded = Math.ceil(pointsNeeded / 2);
+        response += `📈 **Points Needed:** ${pointsNeeded} more points\n`;
+        response += `🏆 **Wins Required:** ${winsNeeded} victories to reach first place\n\n`;
+        response += `💡 **🚀 Winning Strategy:**\n`;
+        response += `• 🏓 **Win Remaining Matches** - Every game counts!\n`;
+        response += `• 🎯 **Play Smart** - Consistency over risky shots\n`;
+        response += `• 👀 **Study Opponents** - Learn their patterns\n`;
+        response += `• 💪 **Mental Game** - Stay focused and confident\n`;
+      }
+      return response;
+    }
+
+    if (lowerMessage.includes('lose') || lowerMessage.includes('if we lose')) {
+      const currentTeam = userContext.selectedTeam ?
+        standings.find(team => team.captain === userContext.selectedTeam) || standings[0] :
+        standings[0];
+      const userRank = standings.findIndex(team => team.captain === currentTeam.captain) + 1;
+      const nextTeam = standings[userRank]; // Team right below user
+      const pointsDifference = nextTeam ? currentTeam.points - nextTeam.points : currentTeam.points;
+
+      let response = `${personalContext}⚠️ **📉 What if you lose your next match?**\n\n`;
+
+      if (pointsDifference <= 2) {
+        response += `🚨 **🚨 HIGH RISK ALERT! 🚨**\n`;
+        response += `❌ **Danger:** You could drop to #${userRank + 1} if you lose!\n\n`;
+        response += `**🛡️ Emergency Strategy:**\n`;
+        response += `• 🎯 **Analyze Opponent** - Study their weaknesses quickly\n`;
+        response += `• 🧠 **Mental Prep** - Visualize success scenarios\n`;
+        response += `• ⏱️ **Strategic Timeouts** - Use them wisely\n`;
+        response += `• 💪 **Fight Mode** - Give everything you've got!\n`;
+      } else {
+        response += `📈 **🛡️ Still in Control**\n`;
+        response += `✅ **Safety Buffer:** ${pointsDifference} points ahead\n\n`;
+        response += `**🔄 Recovery Strategy:**\n`;
+        response += `• 📚 **Learn & Grow** - Analyze what went wrong\n`;
+        response += `• 🎯 **Big Picture** - Focus on overall tournament\n`;
+        response += `• 👥 **Team Morale** - Keep spirits high\n`;
+        response += `• 💪 **Bounce Back** - Next match is a new opportunity!\n`;
+      }
+      return response;
+    }
+
+    if (lowerMessage.includes('win') || lowerMessage.includes('if we win')) {
+      const currentTeam = userContext.selectedTeam ?
+        standings.find(team => team.captain === userContext.selectedTeam) || standings[0] :
+        standings[0];
+      const currentRank = standings.findIndex(team => team.captain === currentTeam.captain) + 1;
+      const projectedRank = Math.max(1, currentRank - 1); // Could move up one rank
+
+      let response = `${personalContext}🎉 **🚀 What if you WIN your next match?**\n\n`;
+
+      response += `**📈 Projected Impact:**\n`;
+      response += `• 💰 **Points:** +2 points (Total: ${currentTeam.points + 2})\n`;
+      response += `• 📊 **Win Rate:** Will improve to ${currentTeam.totalMatches > 0 ?
+        (((currentTeam.wins + 1) / (currentTeam.totalMatches + 1)) * 100).toFixed(1) : '100.0'}%\n`;
+      response += `• 🏆 **Position:** Could rise to #${projectedRank}\n\n`;
+
+      response += `**🎯 Strategic Advantages:**\n`;
+      response += `• ⚡ **Momentum Boost** - Carry winning energy forward\n`;
+      response += `• 🧠 **Psychological Edge** - Intimidate competitors\n`;
+      response += `• 💪 **Confidence Surge** - Believe in your abilities\n`;
+      response += `• 🎪 **Pressure on Others** - Force rivals to respond\n\n`;
+
+      response += `**🎯 Next Steps:**\n`;
+      response += `• 🔍 **Stay Focused** - Don't get complacent\n`;
+      response += `• 📋 **Strategic Planning** - Prepare for challenges ahead\n`;
+      response += `• 🏗️ **Build Success** - Use this win as foundation\n`;
+      response += `• 🎯 **Target Practice** - Keep improving your game\n`;
+
+      return response;
+    }
+
+    if (lowerMessage.includes('strategy') || lowerMessage.includes('best strategy')) {
+      let response = `${personalContext}🎯 **🎪 Championship Strategy Guide:**\n\n`;
+
+      if (remainingMatches > 0) {
+        response += `📊 **Tournament Status:** ${completedMatches}/${totalMatches} matches completed\n\n`;
+
+        response += `**🎯 Recommended Strategies:**\n\n`;
+
+        response += `🏓 **🎮 Court Strategy:**\n`;
+        response += `• ⚡ **Pace Control** - Dictate the game's rhythm\n`;
+        response += `• 🎯 **Target Weaknesses** - Exploit opponent vulnerabilities\n`;
+        response += `• 🍳 **Kitchen Mastery** - Use non-volley zone effectively\n`;
+        response += `• 📍 **Positioning** - Optimal court coverage\n\n`;
+
+        response += `💪 **🧠 Mental Approach:**\n`;
+        response += `• 🎯 **Point Focus** - One point at a time\n`;
+        response += `• 💬 **Team Communication** - Positive, clear signals\n`;
+        response += `• 📚 **Learning Mindset** - Grow from every game\n`;
+        response += `• 🔥 **Competitive Fire** - Channel intensity positively\n\n`;
+
+        response += `📊 **🎯 Match Planning:**\n`;
+        response += `• 👀 **Opponent Analysis** - Study patterns and tendencies\n`;
+        response += `• 🔄 **Style Adaptation** - Adjust to different play styles\n`;
+        response += `• 🛡️ **Contingency Plans** - Backup strategies ready\n`;
+        response += `• 📈 **Progressive Goals** - Set achievable objectives\n`;
+      } else {
+        response += `🏆 **🎉 Tournament Complete!**\n\n`;
+        response += `**🏅 Post-Tournament Strategy:**\n`;
+        response += `• 📹 **Review Footage** - Analyze performance for improvements\n`;
+        response += `• 🎊 **Celebrate Success** - Acknowledge achievements\n`;
+        response += `• 📅 **Future Planning** - Prepare for next tournaments\n`;
+        response += `• 📈 **Skill Development** - Continue improving your game\n`;
+      }
+      return response;
+    }
+
+    if (lowerMessage.includes('rivals') || lowerMessage.includes('competition')) {
+      const topTeams = standings.slice(0, 3);
+      let response = `${personalContext}🏆 **🏅 Competition Analysis:**\n\n`;
+
+      response += `**🎯 Your Biggest Rivals:**\n`;
+      topTeams.forEach((team, index) => {
+        const medal = index === 0 ? "🥇" : index === 1 ? "🥈" : index === 2 ? "🥉" : "";
+        const isUserTeam = userContext.selectedTeam === team.captain;
+        const highlight = isUserTeam ? " (You)" : "";
+        response += `${medal} **${team.captain}${highlight}** - ${team.points} pts (${team.winRate}% win rate)\n`;
+      });
+
+      response += `\n**🔍 Key Competitive Insights:**\n`;
+      if (topTeams.length > 1) {
+        const pointGap = topTeams[0].points - topTeams[1].points;
+        response += `• 📊 **Point Gap:** ${pointGap} points between 1st and 2nd\n`;
+        response += `• 🎯 **Strategy:** Focus on maintaining consistency\n`;
+        response += `• 👀 **Watch:** Potential comeback opportunities\n`;
+        if (userContext.selectedTeam) {
+          const userTeam = standings.find(team => team.captain === userContext.selectedTeam);
+          if (userTeam && standings.indexOf(userTeam) > 0) {
+            const pointsBehind = userTeam.points - topTeams[0].points;
+            response += `• 📈 **Your Gap:** ${Math.abs(pointsBehind)} points ${pointsBehind < 0 ? 'behind' : 'ahead'} of leader\n`;
+          }
+        }
+      }
+      return response;
+    }
+
+    // Default response for unrecognized queries
+    return `${personalContext}🤔 **💭 I see you're asking about "${userMessage}".**\n\n` +
+           `Here's a quick overview of the tournament:\n\n` +
+           `📊 **🏆 Tournament Status:**\n` +
+           `• 🎮 **Total Matches:** ${totalMatches}\n` +
+           `• ✅ **Completed:** ${completedMatches}\n` +
+           `• ⏳ **Remaining:** ${remainingMatches}\n\n` +
+           `🥇 **Current Leader:** ${standings[0]?.captain || 'No matches completed yet'}\n\n` +
+           `💡 **🎯 Popular Questions:**\n` +
+           `• 📊 "What are the current standings?"\n` +
+           `• 🏆 "How many wins do we need for first place?"\n` +
+           `• 🎯 "What's the best strategy for our remaining games?"\n` +
+           `• ⚠️ "What if we lose our next match?"\n` +
+           `• 🎉 "What if we win our next match?"\n\n` +
+           `What specific aspect of the tournament would you like to explore?`;
+  };
+
+  const handleSendMessage = async (messageText: string = inputMessage) => {
+    if (!messageText.trim()) return;
+
+    // Add user message
+    const userMessage: ChatMessage = {
+      id: Date.now().toString(),
+      content: messageText,
+      isUser: true,
+      timestamp: new Date()
+    };
+
+    setMessages(prev => [...prev, userMessage]);
+    setInputMessage('');
+    setIsTyping(true);
+
+    // Simulate AI thinking time
+    setTimeout(() => {
+      const aiResponse: ChatMessage = {
+        id: (Date.now() + 1).toString(),
+        content: generateAIResponse(messageText),
+        isUser: false,
+        timestamp: new Date()
+      };
+
+      setMessages(prev => [...prev, aiResponse]);
+      setIsTyping(false);
+    }, 1500);
+  };
+
+  const handleQuickQuestion = (question: QuickQuestion) => {
+    setInputMessage(question.text);
+    handleSendMessage(question.text);
+  };
+
+  const formatMessage = (content: string) => {
+    return content.split('\n').map((line, index) => {
+      if (line.startsWith('**') && line.endsWith('**')) {
+        return <strong key={index}>{line.slice(2, -2)}</strong>;
+      }
+      if (line.startsWith('• ')) {
+        return <li key={index} style={{ marginLeft: '20px' }}>{line.slice(2)}</li>;
+      }
+      if (line.trim() === '') {
+        return <br key={index} />;
+      }
+      return <span key={index}>{line}</span>;
+    });
+  };
+
+  return (
+    <div className="ai-chat">
+      <div className="ai-chat-header">
+        <h2>🤖 AI Strategy Coach</h2>
+        <p>Get personalized tournament analysis and strategic advice</p>
+      </div>
+
+      <div className="ai-chat-container">
+        <div className="chat-messages">
+          {messages.map(message => (
+            <div
+              key={message.id}
+              className={`message ${message.isUser ? 'user-message' : 'ai-message'}`}
+            >
+              <div className="message-avatar">
+                {message.isUser ? '👤' : '🤖'}
+              </div>
+              <div className="message-content">
+                <div className="message-text">
+                  {formatMessage(message.content)}
+                </div>
+                <div className="message-time">
+                  {message.timestamp.toLocaleTimeString([], {
+                    hour: '2-digit',
+                    minute: '2-digit'
+                  })}
+                </div>
+              </div>
+            </div>
+          ))}
+
+          {isTyping && (
+            <div className="message ai-message">
+              <div className="message-avatar">🤖</div>
+              <div className="message-content">
+                <div className="typing-indicator">
+                  <span></span>
+                  <span></span>
+                  <span></span>
+                </div>
+              </div>
+            </div>
+          )}
+
+          <div ref={messagesEndRef} />
+        </div>
+
+        {/* Quick Questions */}
+        <div className="quick-questions">
+          <h4>💡 Quick Questions</h4>
+          <div className="quick-questions-grid">
+            {getQuickQuestions().map(question => (
+              <button
+                key={question.id}
+                onClick={() => handleQuickQuestion(question)}
+                className={`quick-question-btn ${question.category}`}
+                disabled={isTyping}
+              >
+                <span className="question-icon">
+                  {question.category === 'standings' ? '📊' :
+                   question.category === 'strategy' ? '🎯' : '🔮'}
+                </span>
+                <span className="question-text">{question.text}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {/* Message Input */}
+        <div className="chat-input-section">
+          <div className="chat-input-container">
+            <input
+              type="text"
+              value={inputMessage}
+              onChange={(e) => setInputMessage(e.target.value)}
+              onKeyPress={(e) => e.key === 'Enter' && handleSendMessage()}
+              placeholder="Ask me anything about the tournament..."
+              className="chat-input"
+              disabled={isTyping}
+            />
+            <button
+              onClick={() => handleSendMessage()}
+              className="send-button"
+              disabled={!inputMessage.trim() || isTyping}
+            >
+              <span className="send-icon">🚀</span>
+              <span className="send-text">Send</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+export default AIChat;
